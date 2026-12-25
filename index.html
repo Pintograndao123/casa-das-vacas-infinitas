@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Casa das Vacas Infinitas</title>
-<meta name="claude:search" content="Jogo 3D infantil em português, para computador e celular. Um cara feliz e uma pimenta passeiam por uma ilha de bolo no céu, onde uma casa colorida solta vacas sem parar. O jogador pula nas vacas, junta ingredientes e dois tomates cozinheiros misturam tudo em 15 comidas, cada uma com um poder mágico. Na aventura, o herói vira uma pimenta dourada e usa uma espada colorida para transformar doces bravos em amigos. Visual de brinquedo. Kids 3D cooking and candy adventure game.">
+<meta name="claude:search" content="Jogo 3D infantil em português, para computador e celular. Um cara feliz e uma pimenta passeiam por uma ilha de bolo no céu, onde uma casa colorida solta vacas sem parar. O jogador pula nas vacas, junta ingredientes e dois tomates cozinheiros misturam tudo em 15 comidas, cada uma com um poder mágico. Na aventura, o herói vira uma pimenta dourada e usa uma espada colorida para transformar doces bravos em amigos. Uma baleia voadora leva a cinco mundos e caem presentes surpresa. Visual de brinquedo. Kids 3D cooking and candy adventure game.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Titan+One&display=swap">
 <style>
@@ -19,6 +19,7 @@ button:focus-visible{outline:4px solid #0b6fb8;outline-offset:3px}
 button:disabled{opacity:.42;cursor:default}
 button svg{width:56%;height:56%}
 .ic{display:block;width:100%;aspect-ratio:1;background-image:var(--atlas);background-size:600% 500%;background-position:calc(var(--c)*20%) calc(var(--r0)*25%)}
+#nevoa{position:fixed;inset:0;background:radial-gradient(circle,#fff 30%,#fff3cf);opacity:0;visibility:hidden;pointer-events:none}
 #title,#cook,#hud,#book{position:fixed;inset:0}
 h1{margin:0;font:400 clamp(40px,9.5vmin,84px)/.98 "Titan One","Baloo 2",system-ui,sans-serif;color:var(--cream);text-align:center;text-wrap:balance;-webkit-text-stroke:.16em var(--red);paint-order:stroke fill;filter:drop-shadow(0 6px 0 #7d0f1f)}
 #title{display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(var(--t) + 3vh) 18px calc(var(--b) + 3vh)}
@@ -121,11 +122,12 @@ h1{margin:0;font:400 clamp(40px,9.5vmin,84px)/.98 "Titan One","Baloo 2",system-u
   <h2>Comidas dos tomates</h2>
   <div id="list"></div>
 </section>
+<div id="nevoa"></div>
 <div id="err" hidden>Este aparelho não conseguiu abrir o 3D. Tente em outro navegador.</div>
 
-<script src="three.js"></script>
-<script src="modelos.js"></script>
-<script src="som.js"></script>
-<script src="jogo.js"></script>
+<script src="three.js?v=2"></script>
+<script src="modelos.js?v=2"></script>
+<script src="som.js?v=2"></script>
+<script src="jogo.js?v=2"></script>
 </body>
 </html>

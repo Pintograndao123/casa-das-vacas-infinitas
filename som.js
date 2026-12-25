@@ -1,6 +1,6 @@
 // Sons feitos na hora, sem nenhum arquivo de áudio.
 const Som = (() => {
-  let ac, out, mudo = false, passo = 0, prox = 0, ultimoMu = 0;
+  let ac, out, mudo = false, tom = 1, passo = 0, prox = 0, ultimoMu = 0;
   const nota = (f, dur = .15, tipo = 'sine', vol = .2, ate = f, quando = 0) => {
     if (!ac || mudo) return;
     const t = Math.max(ac.currentTime, quando || 0), o = ac.createOscillator(), g = ac.createGain();
@@ -21,8 +21,8 @@ const Som = (() => {
     if (prox < ac.currentTime) prox = ac.currentTime + .05;
     while (prox < ac.currentTime + .3) {
       const m = mel[passo % 32];
-      if (m) nota(m, .22, 'triangle', .05, m, prox);
-      if (passo % 4 === 0) nota(bx[(passo / 4 | 0) % 8], .3, 'sine', .1, bx[(passo / 4 | 0) % 8], prox);
+      if (m) nota(m * tom, .22, 'triangle', .05, m * tom, prox);
+      if (passo % 4 === 0) nota(bx[(passo / 4 | 0) % 8] * tom, .3, 'sine', .1, bx[(passo / 4 | 0) % 8] * tom, prox);
       passo++; prox += .19;
     }
   }, 120);
@@ -39,6 +39,9 @@ const Som = (() => {
     pausar(p) { if (ac) p ? ac.suspend() : ac.resume(); },
     get mudo() { return mudo; },
     set mudo(v) { mudo = v; if (v) try { speechSynthesis.cancel(); } catch { } },
+    set tom(v) { tom = v; },
+    baleia() { [[180, 420, 0], [420, 260, .7], [300, 620, 1.3]].forEach(([f, g, d]) => ac && nota(f, .95, 'sine', .22, g, ac.currentTime + d)); },
+    quac() { nota(520, .13, 'sawtooth', .07, 330); },
     pulo() { nota(300, .2, 'sine', .2, 720); },
     boing() { nota(180, .32, 'triangle', .3, 760); },
     pegar() { seq([880, 1320], .06, 'sine', .15); },

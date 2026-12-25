@@ -12,52 +12,72 @@ const uT = { value: 0 }, uNoite = { value: 0 }, uArco = { value: 0 };
 const cena = new T3.Scene(), cam = new T3.PerspectiveCamera(55, 1, .3, 420);
 // Luz calculada só nos vértices: quase o mesmo visual, por bem menos trabalho do chip gráfico.
 const uCeu = { value: new T3.Color() }, uSolo = { value: new T3.Color() }, uSol = { value: new T3.Color() };
-function clareia(n) { // n: 0 dia · 1 noite
-  const h = (2.1 - n * 1.25) / PI, s = (1.9 - n * 1.3) / PI;
-  uCeu.value.set('#ffffff').multiplyScalar(h); uSolo.value.set('#ffc9a0').multiplyScalar(h); uSol.value.set('#fff3d0').lerp(new T3.Color('#8fd0ff'), n).multiplyScalar(s);
+const cru = c => new T3.Color().setStyle(c, ''); // cor direta, para o céu
+const uMar = { value: 0 }, uEst = { value: 0 }, uC = [0, 1, 2, 3].map(() => ({ value: new T3.Color() }));
+const AMB = MUNDOS.map(w => ({ ...w, c: w.ceu.map(cru), a: new T3.Color(w.luz[0]).multiplyScalar(w.f[0] / PI), b: new T3.Color(w.luz[1]).multiplyScalar(w.f[0] / PI), s: new T3.Color(w.luz[2]).multiplyScalar(w.f[1] / PI), n: new T3.Color(w.nev) }));
+function clareia(w, k) { // aproxima o ambiente do mundo pedido
+  uC.forEach((u, i) => u.value.lerp(w.c[i], k)); uCeu.value.lerp(w.a, k); uSolo.value.lerp(w.b, k); uSol.value.lerp(w.s, k); uMar.value += (w.mar - uMar.value) * k; uEst.value += (w.est - uEst.value) * k;
+  const f = cena.fog; f.color.lerp(w.n, k); f.near += (w.perto - f.near) * k; f.far += (w.longe - f.far) * k;
 }
-clareia(0);
-function matLuz({ brilho = '#000000', vaca: ehVaca = false, ...op } = {}) {
+function matLuz({ brilho = '#000000', vaca: ehVaca = false, asa = false, solo = false, ...op } = {}) {
   const m = new T3.MeshBasicMaterial({ vertexColors: true, ...op }), e = { value: new T3.Color(brilho) };
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uCeu, uSolo, uSol, uBr: e, uT, uArco });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uCeu,uSolo,uSol,uBr;' + (ehVaca ? 'attribute float aPerna;attribute float aAnim;uniform float uT;uniform float uArco;' : ''))
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uCeu,uSolo,uSol,uBr;' + (ehVaca ? 'attribute float aPerna;attribute float aAnim;uniform float uT;uniform float uArco;' : asa ? 'uniform float uT;' : ''))
       .replace('#include <color_vertex>', '#include <color_vertex>\n' + (ehVaca ? 'vColor.rgb=mix(vColor.rgb,vColor.rgb*(.55+.5*cos(aAnim*.15+position.z*2.+uT*4.+vec3(0.,2.1,4.2))),uArco);' : '') +
         `vec3 nl=normal;
         #ifdef USE_INSTANCING
         nl=mat3(instanceMatrix)*nl;
         #endif
         nl=normalize(mat3(modelMatrix)*nl);
-        vColor.rgb=vColor.rgb*(mix(uSolo,uCeu,.5+.5*nl.y)+uSol*max(0.,dot(nl,vec3(.371,.743,.557))))+uBr;`);
+        vec4 pw=vec4(position,1.);
+        #ifdef USE_INSTANCING
+        pw=instanceMatrix*pw;
+        #endif
+        pw=modelMatrix*pw;
+        float borda=1.-abs(dot(nl,normalize(cameraPosition-pw.xyz)));
+        vColor.rgb=vColor.rgb*(mix(uSolo,uCeu,.5+.5*nl.y)+uSol*max(0.,dot(nl,vec3(.371,.743,.557))))+uBr` + (solo ? ';vP=pw.xz;' : '+(vColor.rgb*.5+.12)*uCeu*borda*borda*borda*.55;'));
+    if (asa) s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y+=abs(position.x)*sin(uT*13.+instanceMatrix[3].y*9.)*.9;');
+    if (solo) { // luz do sol dançando no fundo do mar
+      s.uniforms.uMar = uMar; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vP;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vP;uniform float uMar,uT;').replace('#include <color_fragment>', '#include <color_fragment>\nif(uMar>.01){vec2 q=vP*.8+vec2(sin(vP.y*.7+uT),cos(vP.x*.6+uT*.8));float w=1.-abs(sin(q.x+uT*.5)*.5+sin(q.y*1.3-uT*.4)*.5);diffuseColor.rgb+=uMar*w*w*w*w*vec3(.3,.42,.4);}');
+    }
     if (ehVaca) s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.z+=aPerna*sin(aAnim);');
   };
-  m.customProgramCacheKey = () => ehVaca ? 'vaca' : 'luz';
+  m.customProgramCacheKey = () => ehVaca ? 'vaca' : asa ? 'asa' : solo ? 'solo' : 'luz';
   return m;
 }
 cena.fog = new T3.Fog('#ffe9b0', 60, 210);
+clareia(AMB[0], 1);
 const mat = matLuz();
 const matOuro = matLuz({ brilho: '#5a3300' });
 const matDuplo = matLuz({ side: T3.DoubleSide });
 const poe = (g, m = mat) => { const o = new T3.Mesh(g, m); o.frustumCulled = false; cena.add(o); return o; };
 
 const ceu = poe(new T3.SphereGeometry(300, 24, 16), new T3.ShaderMaterial({
-  side: T3.BackSide, depthWrite: false, fog: false, uniforms: { n: uNoite },
+  side: T3.BackSide, depthWrite: false, fog: false, uniforms: { n: uEst, a: uC[0], b: uC[1], c: uC[2], e: uC[3], m: uMar, t: uT },
   vertexShader: 'varying vec3 d;void main(){d=normalize(position);vec4 q=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position=q.xyww;gl_Position.z*=.99999;}',
-  fragmentShader: `varying vec3 d;uniform float n;
+  fragmentShader: `varying vec3 d;uniform float n,m,t;uniform vec3 a,b,c,e;
   float h(vec3 p){return fract(sin(dot(p,vec3(12.98,78.23,37.71)))*43758.54);}
-  void main(){float y=normalize(d).y;
-    vec3 dia=mix(vec3(1.,.91,.62),vec3(.42,.88,.85),smoothstep(-.02,.28,y));dia=mix(dia,vec3(.08,.6,.82),smoothstep(.25,.85,y));dia=mix(vec3(1.,.72,.62),dia,smoothstep(-.4,.0,y));
-    vec3 no=mix(vec3(.12,.38,.5),vec3(.02,.1,.26),smoothstep(-.05,.5,y));
-    vec3 q=floor(normalize(d)*90.);float s=step(.994,h(q))*smoothstep(.55,.0,length(fract(normalize(d)*90.)-.5));
-    gl_FragColor=vec4(mix(dia,no+s*vec3(1.,.95,.7),n),1.);}`
+  void main(){vec3 v=normalize(d);float y=v.y;
+    vec3 k=mix(c,b,smoothstep(-.02,.28,y));k=mix(k,a,smoothstep(.25,.85,y));k=mix(e,k,smoothstep(-.4,.0,y));
+    float g=max(0.,dot(v,normalize(vec3(.35,.42,-.84))));k+=(1.-n)*(vec3(.3,.24,.1)*pow(g,14.)+vec3(.12)*smoothstep(.9962,.9975,g)*(1.-m));
+    if(n>.02){vec3 q=v*70.;float s=h(floor(q));k+=n*step(.985,s)*smoothstep(.45,.0,length(fract(q)-.5))*(.65+.35*sin(t*3.+s*900.))*vec3(1.,.95,.75);
+      float w=sin(v.x*5.+sin(v.z*4.+t*.25)*1.3+t*.2);k+=n*vec3(.05,.34,.26)*pow(.5+.5*w,3.)*smoothstep(.08,.3,y)*smoothstep(.85,.35,y);}
+    if(m>.02)k+=m*vec3(.1,.13,.12)*pow(.5+.5*sin(atan(v.x,v.z)*17.+t*.4),4.)*smoothstep(.0,.6,y);
+    gl_FragColor=vec4(k,1.);}`
 }));
 ceu.renderOrder = 5; // por último: só pinta onde não há nada na frente
 
 const geoVaca = vaca();
-const MUNDO = mundo(geoVaca); poe(MUNDO.chao);
+const MUNDO = mundo(geoVaca); poe(MUNDO.fixo);
+const telaChao = document.createElement('canvas'); pintaChao(telaChao, MUNDOS[0]);
+const texChao = new T3.CanvasTexture(telaChao); texChao.colorSpace = T3.SRGBColorSpace; texChao.anisotropy = fraco ? 1 : 4;
+const solo = poe(chaoGeo(), matLuz({ solo: true, map: texChao }));
+const baloes = poe(baloesNoCeu());
 const soltos = MUNDO.soltos.map(o => { const m = poe(o.g); o.g.computeBoundingSphere(); o.g.boundingSphere.radius += 5; m.frustumCulled = true; return { m, x: o.x, z: o.z, r: o.r }; });
 // está entre a câmera e o herói?
-const tampa = (x, z, r) => { if (modo !== 'jogo') return false; const cx = cam.position.x, cz = cam.position.z, dx = P.x - cx, dz = P.z - cz, l2 = dx * dx + dz * dz || 1, t = ((x - cx) * dx + (z - cz) * dz) / l2; return t > -.15 && t < .93 && hypot(cx + dx * t - x, cz + dz * t - z) < r + .7; };
+const tampa = (x, z, r) => { if (modo !== 'jogo') return false; const cx = cam.position.x, cz = cam.position.z, dx = P.x - cx, dz = P.z - cz, l2 = dx * dx + dz * dz || 1, t = ((x - cx) * dx + (z - cz) * dz) / l2; return hypot(cx - x, cz - z) < r + 2 || t > -.15 && t < .93 && hypot(cx + dx * t - x, cz + dz * t - z) < r + .7; };
 const longe = poe(ceuLonge(), matLuz({ fog: false })); longe.renderOrder = -1;
 const mx = new T3.Matrix4(), qt = new T3.Quaternion(), eu = new T3.Euler(), v3 = new T3.Vector3(), s3 = new T3.Vector3(), cor = new T3.Color();
 const inst = (g, m, n) => { const o = new T3.InstancedMesh(g, m, n); o.frustumCulled = false; o.instanceMatrix.setUsage(T3.DynamicDrawUsage); cena.add(o); return o; };
@@ -149,8 +169,9 @@ if (quente?.data?.bolsa) salvo = quente.data;
 const bolsa = Array.isArray(salvo.bolsa) && salvo.bolsa.length === 5 ? salvo.bolsa.map(n => max(0, n | 0)) : [2, 2, 2, 2, 2];
 const achadas = new Set((Array.isArray(salvo.achadas) ? salvo.achadas : []).filter(n => COMIDAS[n]));
 let sementes = max(0, salvo.sementes | 0), ouro = !!salvo.ouro, nivel = max(0, salvo.nivel | 0);
+let lugar = MUNDOS[salvo.mundo] ? salvo.mundo : 0, chapeu = CHAPEUS[salvo.chapeu] ? salvo.chapeu : -1;
 nasceu = max(0, salvo.vacas | 0); Som.mudo = !!salvo.mudo;
-const estado = () => ({ bolsa, achadas: [...achadas], sementes, ouro, nivel, vacas: nasceu, mudo: Som.mudo });
+const estado = () => ({ mundo: lugar, chapeu, bolsa, achadas: [...achadas], sementes, ouro, nivel, vacas: nasceu, mudo: Som.mudo });
 const guarda = () => { try { localStorage.setItem('vacas1', JSON.stringify(estado())); } catch { } };
 quente?.snapshot?.(estado);
 setInterval(guarda, 4000); addEventListener('pagehide', guarda);
@@ -235,11 +256,75 @@ function corte(dt) {
   if (t > 7.6) { HER[2].braco = 0; modo = 'jogo'; P.z += 4.5; camA = PI; P.r = 0; $('hud').hidden = false; $('seeds').hidden = false; P.golpe = 0; novaOnda(); }
 }
 
+// ---------- baleia voadora e viagem entre mundos ----------
+const bG = baleia(), bal = new T3.Group(), bCau = Peca(bG.cauda, mat, 0, .9, -4.7), bNe = Peca(bG.ne, mat, -1.75, -.6, .9), bNd = Peca(bG.nd, mat, 1.75, -.6, .9);
+bal.add(Peca(bG.corpo, mat), bCau, bNe, bNd); bal.scale.setScalar(1.2); cena.add(bal);
+const luzB = poe(new T3.CylinderGeometry(3.4, 4.6, 26, 24, 1, true), new T3.MeshBasicMaterial({ color: '#8ff5ff', transparent: true, opacity: .2, side: T3.DoubleSide, depthWrite: false, fog: false })); luzB.position.set(BAL.x, 13, BAL.z);
+const BY = chao(BAL.x, BAL.z) + 4.1, A0 = atan2(BAL.x, BAL.z), R0 = hypot(BAL.x, BAL.z); let tV = 0, trocou = false, podeV = true, tCanto = 6;
+function comecaVoo() { modo = 'voo'; tV = 0; trocou = false; podeV = false; solta(); uni.t = 0; $('hud').hidden = true; Som.baleia(); avisa('Vamos viajar!', 2.6); HER.forEach(q => { q.g.scale.setScalar(1); q.g.rotation.set(0, 0, 0); }); }
+function baleiaVive(dt) {
+  const t = uT.value, v = modo === 'voo' ? 1.7 : 1; bCau.rotation.x = sin(t * 2.2 * v) * .4; bNe.rotation.z = .25 + sin(t * 2 * v) * .4; bNd.rotation.z = -.25 - sin(t * 2 * v) * .4;
+  if (modo === 'titulo') { const a = t * .22; bal.position.set(sin(a) * 19, 11 + sin(t * .8), CASA.z + cos(a) * 19); bal.rotation.set(sin(t * .8) * -.06, a + PI / 2, .12); }
+  else if (modo !== 'voo') { bal.position.set(BAL.x, BY + sin(t * 1.1) * .35, BAL.z); bal.rotation.set(sin(t * 1.1) * .04, A0 + PI / 2, 0); const q = hypot(P.x - BAL.x, P.z - BAL.z); if (q > 6) podeV = true; else if (modo === 'jogo' && podeV && q < 3.6) comecaVoo(); }
+  if ((tCanto -= dt) < 0) { tCanto = al(5, 9); if (modo !== 'titulo') puf(bal.position.x, bal.position.y + 2.6, bal.position.z, ['#ffffff', '#8ff5ff'], 22, 3, 9, 1.2, .4); if (modo === 'jogo' && hypot(P.x - BAL.x, P.z - BAL.z) < 16) Som.baleia(); }
+  const perto = modo === 'jogo' && (tampa(BAL.x, BAL.z, 3.4) || hypot(cam.position.x - BAL.x, cam.position.z - BAL.z) < 7.5); luzB.visible = modo === 'jogo' && !perto; bal.visible = modo !== 'cozinha' && modo !== 'corte' && !perto; faz(bal.position.x, bal.position.y - 2, bal.position.z, 2.6);
+}
+function vaiPara(m) { lugar = m; pintaChao(telaChao, MUNDOS[m]); texChao.needsUpdate = true; Som.tom = MUNDOS[m].tom; clareia(AMB[m], 1); }
+function voo(dt) {
+  tV += dt; const p = min(1, tV / 13), e = suave(0, 1, p), a = A0 + e * 2 * PI, s = sin(p * PI), rr = R0 + s ** .8 * 30, x = sin(a) * rr, z = cos(a) * rr, y = BY + s ** .75 * 21 + sin(tV * 1.4) * .7 * s, o = bal.position;
+  if (p < 1) { const dx = x - o.x, dz = z - o.z, l = hypot(dx, dz); if (l > .004) { bal.rotation.y += volta(atan2(dx, dz) - bal.rotation.y) * min(1, dt * 4); bal.rotation.x += (-max(-.45, min(.45, (y - o.y) / (l + .02))) - bal.rotation.x) * min(1, dt * 3); } bal.rotation.z = -.22 * s; }
+  o.set(x, y, z); P.x = x; P.z = z; P.y = y; bal.updateMatrixWorld();
+  const outro = quem === 2 ? 1 - base : 1 - quem; HER.forEach((q, i) => { q.g.visible = i === quem || i === outro; if (!q.g.visible) return; v3.set(0, 1.85, i === quem ? .75 : -.45).applyMatrix4(bal.matrixWorld); q.g.position.copy(v3); q.g.rotation.copy(bal.rotation); mexe(q, 0, dt, true); });
+  if (random() < .7) puf(x - sin(bal.rotation.y) * 5, y + al(-1, 1), z - cos(bal.rotation.y) * 5, CORES, 2, 1.5, 1, 1.6, .5, 0);
+  const b = max(0, 1 - abs(p - .5) / .075), nv = $('nevoa').style; nv.opacity = min(1, b * 1.6); nv.visibility = b > 0 ? 'visible' : 'hidden';
+  if (p > .5 && !trocou) { trocou = true; vaiPara((lugar + 1) % MUNDOS.length); setTimeout(() => modo === 'voo' && avisa(MUNDOS[lugar].nome + '!', 3.5), 700); Som.tcharam(); }
+  if (p >= 1) { modo = 'jogo'; nv.visibility = 'hidden'; $('hud').hidden = false; $('hud').classList.remove('so'); P.x = sin(A0) * (R0 - 8.5); P.z = cos(A0) * (R0 - 8.5); P.y = chao(P.x, P.z) + 3; P.vy = 4; P.r = camA = A0 + PI; S.x = P.x - 1.5; S.z = P.z + 1; P.kx = P.kz = 0; Som.boing(); puf(P.x, P.y, P.z, CORES, 40, 7, 7, 1.2); guarda(); }
+}
+// partículas próprias de cada mundo e bichinhos voando
+const NB = fraco ? 22 : 40, bor = inst(borboleta(), matLuz({ asa: true, side: T3.DoubleSide, brilho: '#1a1a1a' }), NB), BB = Array.from({ length: NB }, (_, i) => { bor.setColorAt(i, cor.set(['#ff8ac0', '#ffe25a', '#8ff5ff', '#ff9a5a', '#ffffff'][i % 5])); return { x: al(-36, 36), z: al(-36, 36), y: al(1, 4), a: al(0, 6), f: al(0, 9) }; });
+function ambiente(dt) {
+  const q = () => [P.x + al(-15, 15), P.z + al(-15, 15)], m = tem('noite') ? 4 : lugar; if (modo !== 'titulo' || m) {
+    if (m === 1 && random() < dt * 9) { const [x, z] = q(); puf(x, P.y + al(1, 9), z, ['#fff08a', '#ffffff'], 1, .6, .2, 2.4, .3, 0); }
+    if (m === 2 && random() < dt * 20) { const [x, z] = q(); puf(x, chao(x, z), z, ['#d8ffff', '#8ff5ff', '#ffffff'], 1, .5, 1.2, 3, .34, -1.4); }
+    if (m === 3 && random() < dt * 26) { const [x, z] = q(); puf(x, P.y + 11, z, ['#ffffff', '#ffd0e0', '#c8f5e8'], 1, 1, -2, 3.4, .3, .4); }
+    if (m === 4 && random() < dt * 22) { const [x, z] = q(); puf(x, chao(x, z) + al(.4, 5), z, ['#ffe25a', '#6bffd0', '#ff9fd0'], 1, 1, .7, 2.6, .32, -.2); }
+  }
+  longe.visible = m !== 2; baloes.rotation.y += dt * .015; baloes.visible = m !== 2;
+  BB.forEach((b, i) => { b.f += dt; b.a += sin(b.f * .9 + i) * dt * 1.6; const v = 2.4; b.x += sin(b.a) * v * dt; b.z += cos(b.a) * v * dt; if (hypot(b.x, b.z) > 40) b.a = atan2(-b.x, -b.z); poeI(bor, i, b.x, chao(b.x, b.z) + b.y + sin(b.f * 1.7) * .7, b.z, .85, 0, b.a); }); bor.instanceMatrix.needsUpdate = true;
+}
+
+// ---------- presentes surpresa ----------
+const GCH = CHAPEUS.map(([, f]) => { const b = Montar(); f(b); return b.geo(); }), chap = Peca(GCH[0], mat); chap.visible = false;
+const gUni = unicornio(), mUni = inst(gUni, matV, 1), aUni = new T3.InstancedBufferAttribute(new Float32Array(1), 1); aUni.setUsage(T3.DynamicDrawUsage); gUni.setAttribute('aAnim', aUni); mUni.setColorAt(0, cor.set('#ffffff')); const uni = { t: 0, v: 0 };
+const PR = [0, 1].map(() => { const m = poe(presente()), b = Peca(balao(), mat); m.add(b); m.visible = false; return { m, b, on: false, x: 0, y: 0, z: 0 }; }); let tPr = 9, nPr = floor(random() * 5);
+const ND = 34, mPa = inst(pato(), mat, ND), PA = Array.from({ length: ND }, () => ({ v: 0 }));
+function caiPresente() { const p = PR.find(p => !p.on); if (!p) return; const a = camA + al(-.7, .7), d = al(6, 10); p.x = P.x + sin(a) * d; p.z = P.z + cos(a) * d; dentro(p, R - 6); empurra(Object.assign(p, { y: 0 }), 1); p.y = chao(p.x, p.z) + 15; p.on = true; p.m.visible = p.b.visible = true; }
+function abre(p) {
+  p.on = p.m.visible = false; puf(p.x, p.y + 1, p.z, CORES, 60, 8, 10, 1.4, .4); Som.tcharam(); tremor = .25;
+  const k = nPr++ % 5;
+  if (k === 0 || k === 3) { chapeu = (chapeu + 1) % CHAPEUS.length; retrato(); avisa('Você ganhou ' + CHAPEUS[chapeu][0] + '!', 4); guarda(); }
+  else if (k === 1) { PA.forEach(d => Object.assign(d, { v: al(16, 24), x: p.x + al(-7, 7), z: p.z + al(-7, 7), y: P.y + al(9, 26), vx: al(-1, 1), vz: al(-1, 1), vy: 0, r: al(0, 6), g: al(-4, 4) })); avisa('Chuva de patinhos!', 4); }
+  else if (k === 2) { uni.t = 24; avisa('Vaca-unicórnio! Segura firme!', 4); Som.mu(1); }
+  else { soltaSementes(p.x, p.y + 1, p.z, 18); liga('fogos', 7); avisa('Surpresa!', 3); if (!ouro) $('seeds').hidden = false; }
+}
+function surpresas(dt) {
+  if (modo === 'jogo' && (tPr -= dt) < 0) { tPr = al(20, 30); caiPresente(); }
+  const t = uT.value; for (const p of PR) if (p.on) { const h = chao(p.x, p.z); p.y = max(h, p.y - dt * 3); const ar = p.y > h + .02; p.b.visible = ar; p.m.position.set(p.x + (ar ? sin(t * 1.5) * .3 : 0), p.y, p.z); p.m.rotation.set(0, t * .5, ar ? sin(t * 1.5) * .1 : 0); p.m.scale.setScalar(ar ? 1 : 1 + abs(sin(t * 5)) * .08); faz(p.x, p.y, p.z, .95); if (!ar && random() < dt * 5) puf(p.x + al(-.7, .7), p.y + 1.3, p.z + al(-.7, .7), ['#fff08a', '#ffffff'], 1, .5, 2, .9, .3, 0); if (modo === 'jogo' && hypot(p.x - P.x, p.z - P.z) < 1.7 && p.y < P.y + 2.4) abre(p); }
+  // vaca-unicórnio
+  if (uni.t > 0) { uni.t -= dt; aUni.array[0] += (uni.v || .001) * dt * 1.7; aUni.needsUpdate = true; poeI(mUni, 0, P.x, P.y, P.z, 1.15 * P.s, P.chao ? 0 : P.vy * -.03, P.r); if (uni.v > 2) puf(P.x - sin(P.r) * 1.4, P.y + al(.4, 1.6), P.z - cos(P.r) * 1.4, CORES, 2, .6, .6, 1, .42, 0); if (uni.t <= 0) { puf(P.x, P.y + 1, P.z, CORES, 40, 6, 8); P.vy = 9; P.chao = false; Som.boing(); } } mUni.visible = uni.t > 0 && modo !== 'cozinha' && modo !== 'corte'; mUni.instanceMatrix.needsUpdate = true;
+  // patinhos de borracha: quicam e podem ser chutados
+  let n = 0; for (const d of PA) if (d.v > 0) {
+    d.v -= dt; d.vy -= 18 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt; const h = chao(d.x, d.z); if (d.y < h) { d.y = h; if (d.vy < -4) { d.vy *= -.55; if (random() < .25) Som.quac(); } else d.vy = 0; d.vx *= .93; d.vz *= .93; d.g *= .9; } d.r += d.g * dt; dentro(d, R - 3);
+    const x = d.x - P.x, z = d.z - P.z, q = hypot(x, z) || 1; if (q < .8 + .5 * P.s && abs(d.y - P.y) < 1.8 && modo === 'jogo') { d.vx = x / q * 9; d.vz = z / q * 9; d.vy = 7; d.g = al(-9, 9); Som.quac(); }
+    poeI(mPa, n++, d.x, d.y, d.z, 1.15 * min(1, d.v), 0, d.r, d.vy ? sin(t * 9 + d.g) * .3 : sin(t * 4 + d.x) * .08); faz(d.x, d.y, d.z, .5);
+  } mPa.count = n; mPa.visible = n > 0; mPa.instanceMatrix.needsUpdate = true;
+}
+
 // ---------- poderes ----------
 const DUR = { milvacas: 3, noite: 25, voar: 18 };
 let txtFx = null;
 function liga(n, t) { fx[n] = t; }
-function avisa(t, s = 3, mudoVoz) { $('toast').hidden = false; $('toast').firstChild.textContent = t; $('toast').lastChild.hidden = true; txtFx = { t: s, n: null }; $('hud').hidden = false; $('hud').classList.toggle('so', modo === 'corte'); if (!mudoVoz) Som.falar(t); }
+function avisa(t, s = 3, mudoVoz) { $('toast').hidden = false; $('toast').firstChild.textContent = t; $('toast').lastChild.hidden = true; txtFx = { t: s, n: null }; $('hud').hidden = false; $('hud').classList.toggle('so', modo === 'corte' || modo === 'voo'); if (!mudoVoz) Som.falar(t); }
 function comer(c) {
   const t = DUR[c.fx] || 15; liga(c.fx, t); if (c.fx === 'gigante') fx.mini = 0; if (c.fx === 'mini') fx.gigante = 0; if (c.fx === 'vacona') fx.vaquinha = 0; if (c.fx === 'vaquinha') fx.vacona = 0;
   if (c.fx === 'milvacas') fila += 110;
@@ -258,14 +343,14 @@ function magica() {
     P.golpe = .36; P.bateu = 0; Som.pulo();
   }
 }
-function pular() { if (modo !== 'jogo') return; if (P.chao) { P.vy = tem('pulo') ? 21 : 11.5; P.chao = false; Som.pulo(); } }
+function pular() { if (modo !== 'jogo') return; if (P.chao) { P.vy = tem('pulo') ? 21 : uni.t > 0 ? 16 : MUNDOS[lugar].g < 12 ? 8.5 : 11.5; P.chao = false; Som.pulo(); } }
 function trocar() {
   if (modo !== 'jogo') return; quem = (quem + 1) % (ouro ? 3 : 2); if (quem < 2) base = quem; retrato(); Som.clique(); Som.falar(NOMES[quem]); puf(P.x, P.y + 1.2, P.z, ['#ffffff', '#fff08a'], 16);
   if (quem === 2 && !D.some(d => d.mau)) tOnda = min(tOnda < 0 ? 3 : tOnda, 3);
 }
 const icone = (e, i) => { e.style.setProperty('--c', i % 6); e.style.setProperty('--r0', floor(i / 6)); };
 const htmlIc = i => `<i class="ic" style="--c:${i % 6};--r0:${floor(i / 6)}"></i>`;
-function retrato() { icone($('face'), [20, 21, 27][quem]); icone($('mg'), [25, 24, 28][quem]); }
+function retrato() { if (chap) { HER[quem].c.add(chap); chap.visible = chapeu >= 0; if (chapeu >= 0) chap.geometry = GCH[chapeu]; chap.position.set(quem ? .02 : 0, quem ? 2.22 : 2.5, 0); hel.visible = !(quem === 0 && chapeu >= 0); } icone($('face'), [20, 21, 27][quem]); icone($('mg'), [25, 24, 28][quem]); }
 
 // ---------- cozinha ----------
 const mao = [0, 1].map(() => { const m = poe(geoIng[0]); m.visible = false; return m; }), prato3 = poe(geoCom[0]); prato3.visible = false;
@@ -356,7 +441,7 @@ bot('bookb', () => {
   solta(); modo = 'livro'; $('book').hidden = false; Som.clique();
 });
 function fechaLivro() { $('book').hidden = true; modo = 'jogo'; } bot('bx', fechaLivro);
-function jogar() { Som.ligar(); modo = 'jogo'; $('title').hidden = true; $('hud').hidden = false; $('seeds').hidden = !ouro; fila += 12; Som.tcharam(); Som.falar('Oi! Vamos brincar!'); if (ouro) { quem = 2; retrato(); tOnda = 7; } }
+function jogar() { Som.ligar(); modo = 'jogo'; $('title').hidden = true; $('hud').hidden = false; $('seeds').hidden = !ouro; fila += 12; Som.tcharam(); Som.falar('Oi! Vamos brincar!'); Som.tom = MUNDOS[lugar].tom; if (ouro) { quem = 2; retrato(); tOnda = 7; } }
 bot('play', jogar);
 $('how').textContent = celular ? 'Arraste do lado esquerdo para andar' : 'Setas: andar · Espaço: pular · E: mágica · C: cozinhar · V: vacas · T: trocar';
 function sacola(k) { $('bag').innerHTML = ING.map((g, i) => `<span class="${i === k ? 'up' : ''}">${htmlIc(i)}${bolsa[i]}</span>`).join(''); }
@@ -393,12 +478,12 @@ let quadro = 0, vacaS = 1;
 function jogador(dt) {
   let ix = joy.x + (tecla.ArrowRight || tecla.KeyD ? 1 : 0) - (tecla.ArrowLeft || tecla.KeyA ? 1 : 0), iy = -joy.y + (tecla.ArrowUp || tecla.KeyW ? 1 : 0) - (tecla.ArrowDown || tecla.KeyS ? 1 : 0);
   if (modo !== 'jogo') ix = iy = 0; const l = hypot(ix, iy); if (l > 1) { ix /= l; iy /= l; }
-  let vel = min(1, l) * (tem('veloz') ? 17 : quem === 1 ? 10.5 : 8.5); const mxx = sin(camA) * iy - cos(camA) * ix, mz = cos(camA) * iy + sin(camA) * ix;
+  let vel = min(1, l) * (tem('veloz') || uni.t > 0 ? 17 : quem === 1 ? 10.5 : 8.5); const mxx = sin(camA) * iy - cos(camA) * ix, mz = cos(camA) * iy + sin(camA) * ix;
   if (l > .12) { const a = atan2(mxx, mz); P.r += volta(a - P.r) * min(1, dt * 12); olho.t += dt; if (olho.id === null && olho.t > .8) { const d = volta(P.r - camA); if (abs(d) < 2.3) camA += d * dt * 1.1; } } else vel = 0;
   if (P.turbo > 0) { P.turbo -= dt; vel = 25; P.inv = .3; puf(P.x - sin(P.r) * .8, P.y + .8, P.z - cos(P.r) * .8, ['#ff5a1f', '#ffc928', '#fff08a'], 3, 1.5, 2, .5, .5, -2); for (const c of V) if (c.st === 1 && hypot(c.x - P.x, c.z - P.z) < 2.4) { jogaVaca(c, P.x, P.z, 1.3); Som.mu(); } for (const d of D) if (hypot(d.x - P.x, d.z - P.z) < 2.6) acerta(d, P.x, P.z, 2); }
   P.x += sin(P.r) * vel * dt + P.kx * dt; P.z += cos(P.r) * vel * dt + P.kz * dt; const at = Math.exp(-dt * 6); P.kx *= at; P.kz *= at; P.inv = max(0, P.inv - dt);
   if (modo === 'jogo') empurra(P, .5 * P.s); dentro(P, R - 2.2);
-  const aperta = segura || tecla.Space, g = tem('lua') ? 8 : 27; P.vy -= g * dt; if (tem('voar') && aperta) { P.vy = min(8, P.vy + 60 * dt); if (random() < .4) puf(P.x, P.y, P.z, ['#ffffff', '#8fe3ff'], 1, 1, -2, .7, .4, 0); } if (tem('voar')) P.vy = max(-5, P.vy);
+  const aperta = segura || tecla.Space, g = tem('lua') ? 8 : MUNDOS[lugar].g, nada = tem('voar') || MUNDOS[lugar].mar; P.vy -= g * dt; if (nada && aperta) { P.vy = min(8, P.vy + 60 * dt); if (random() < .4) puf(P.x, P.y, P.z, ['#ffffff', '#8fe3ff'], 1, 1, -2, .7, .4, 0); } if (nada) P.vy = max(-5, P.vy);
   if (modo !== 'corte') P.y = min(26, P.y + P.vy * dt);
   const h = chao(P.x, P.z); if (P.y <= h) { P.y = h; P.vy = 0; P.chao = true; } else if (P.y > h + .25) P.chao = false; if (P.y >= 26) P.vy = min(0, P.vy);
   for (const c of COL) if (c.boing && P.vy <= 0 && P.y < c.top + .15 && P.y > c.top - .9 && hypot(c.x - P.x, c.z - P.z) < c.r + .35) { P.vy = 19; P.y = c.top + .2; P.chao = false; Som.boing(); puf(P.x, P.y, P.z, CORES, 14); }
@@ -409,7 +494,7 @@ function jogador(dt) {
     P.golpe -= dt; const t = 1 - max(0, P.golpe) / .36; H2.braco = 1; H2.bd.rotation.set(-1.45, 0, 1.9 - t * 3.4); arcoE.visible = true; arcoE.position.set(P.x, P.y + 1.25 * P.s, P.z); arcoE.rotation.y = P.r + 1.1 - t * 2.2; arcoE.scale.setScalar(P.s * (1 + t * .15)); arcoE.material.opacity = sin(min(1, t) * PI);
     if (!P.bateu && t > .25) { P.bateu = 1; for (const d of D) if (d.mau) { const q = hypot(d.x - P.x, d.z - P.z) - d.s * .7; if (q < 2.9 * P.s && (q < .8 || abs(volta(atan2(d.x - P.x, d.z - P.z) - P.r)) < 1.5)) acerta(d, P.x, P.z); } for (const c of V) if (c.st === 1 && hypot(c.x - P.x - sin(P.r) * 1.6, c.z - P.z - cos(P.r) * 1.6) < 1.7) { jogaVaca(c, P.x, P.z, .6); Som.mu(); } }
   } else if (modo !== 'corte') H2.braco = 0;
-  const he = HER[quem]; he.g.position.set(P.x, P.y, P.z); he.g.rotation.y = P.r; he.g.scale.setScalar(P.s); mexe(he, vel, dt, !P.chao); if (P.turbo > 0) he.c.rotation.x = .5; else he.c.rotation.x = 0;
+  const he = HER[quem]; he.g.position.set(P.x, P.y + (uni.t > 0 ? 1.15 * P.s : 0), P.z); he.g.rotation.y = P.r; he.g.scale.setScalar(P.s); mexe(he, uni.t > 0 ? 0 : vel, dt, !P.chao || uni.t > 0); uni.v = vel; if (P.turbo > 0) he.c.rotation.x = .5; else he.c.rotation.x = 0;
   hel.rotation.y += dt * (P.chao ? 4 + vel : 24);
   // companheiro
   const ou = quem === 2 ? 1 - base : 1 - quem, dx = P.x - S.x, dz = P.z - S.z, q = hypot(dx, dz), v2 = q > 3 && modo !== 'corte' ? min(20, (q - 2.6) * 4) : 0; if (q > .3) S.r += volta(atan2(dx, dz) - S.r) * min(1, dt * 8); S.x += dx / (q || 1) * v2 * dt; S.z += dz / (q || 1) * v2 * dt; if (q > 24) { S.x = P.x - sin(P.r) * 3; S.z = P.z - cos(P.r) * 3; }
@@ -482,6 +567,7 @@ function camera(dt) {
   let x, y, z, ax, ay, az, k = 1 - Math.exp(-dt * 7); const larg = cam.aspect;
   if (modo === 'titulo') { const a = sin(uT.value * .12) * .55, d = larg < 1 ? 42 : 31; x = sin(a) * d; z = CASA.z + cos(a) * d + 3; y = larg < 1 ? 15 : 11; ax = 0; ay = larg < 1 ? 6 : 6.5; az = CASA.z; }
   else if (modo === 'cozinha') { const d = max(8.5, 4.6 / (Math.tan(cam.fov * PI / 360) * larg)); x = COZ.x; ax = x; y = 3.6 + d * .16; z = COZ.z + d; ay = larg < 1 ? 1.4 : 1.7; az = COZ.z; k = 1 - Math.exp(-dt * 4); }
+  else if (modo === 'voo') { const d = larg < 1 ? 21 : 16, w = bal.rotation.y + sin(tV * .5) * .5; x = bal.position.x - sin(w) * d; z = bal.position.z - cos(w) * d; y = bal.position.y + 7; ax = bal.position.x + sin(bal.rotation.y) * 4; ay = bal.position.y + 1.5; az = bal.position.z + cos(bal.rotation.y) * 4; k = 1 - Math.exp(-dt * 3.2); }
   else if (modo === 'corte') { const d = larg < 1 ? 10.5 : 8.2; x = POVO.x + 1.5; z = POVO.z + d; y = chao(POVO.x, POVO.z) + 3.3; ax = POVO.x; ay = y - 1.6; az = POVO.z; k = 1 - Math.exp(-dt * 4); }
   else { const al2 = D.some(d => d.mau && hypot(d.x - P.x, d.z - P.z) < 20) ? 3.5 : 0; camD += ((larg < 1 ? 13 : 10.5) * (.5 + .5 * P.s) + al2 - camD) * min(1, dt * 2); let d = camD; ax = P.x; ay = P.y + 1.9 * P.s; az = P.z; const ci = cos(camI); for (let i = 0; i < 12; i++) { x = P.x - sin(camA) * ci * d; z = P.z - cos(camA) * ci * d; if (hypot(x - CASA.x, z - CASA.z) > 8.2) break; d *= .88; } y = max(P.y + 1.6 * P.s + sin(camI) * d, chao(x, z) + 1.2); }
   const c = camera; if (!c.a) c.a = { x: ax, y: ay, z: az }, c.p = { x, y, z };
@@ -489,14 +575,14 @@ function camera(dt) {
   tremor = max(0, tremor - dt); const tr = calmo ? 0 : tremor * .5; cam.position.set(c.p.x + al(-tr, tr), c.p.y + al(-tr, tr), c.p.z); cam.lookAt(c.a.x, c.a.y, c.a.z); for (const o of soltos) o.m.visible = !tampa(o.x, o.z, o.r); ceu.position.copy(cam.position); longe.position.set(cam.position.x * .8, 0, cam.position.z * .8);
 }
 
-const corDia = new T3.Color('#ffe9b0'), corNoite = new T3.Color('#1a4f66'); let ultN = -1, tFogo = 0, ultLuz = 0;
+let ultN = -1, tFogo = 0;
 function passo(dt) {
   uT.value += dt; quadro++; ns = 0; const t = uT.value;
   for (const n in fx) if (fx[n] > 0) fx[n] -= dt;
   if (txtFx) { txtFx.t -= dt; if (txtFx.n) $('toast').lastChild.style.transform = `scaleX(${max(0, txtFx.t / txtFx.T).toFixed(3)})`; if (txtFx.t <= 0) { txtFx = null; $('toast').hidden = true; } }
-  uNoite.value += ((tem('noite') ? 1 : 0) - uNoite.value) * min(1, dt * 1.5); uArco.value += ((tem('arcoiris') ? 1 : 0) - uArco.value) * min(1, dt * 3); const n = uNoite.value; if (abs(n - ultLuz) > .002) clareia(ultLuz = n); cena.fog.color.copy(corDia).lerp(corNoite, n);
-  if (tem('fogos') && (tFogo -= dt) < 0) { tFogo = .38; puf(P.x + al(-16, 16), P.y + al(9, 17), P.z + al(-16, 16), CORES[floor(random() * 5)], 34, 10, 5, 1.3, .55, 6); Som.plop(); } if (n > .5 && random() < dt * 14) puf(P.x + al(-14, 14), P.y + al(.5, 5), P.z + al(-14, 14), ['#fff08a', '#8ff0d8'], 1, 1, 1, 2.4, .3, -.3);
-  if (modo === 'corte') corte(dt); if (modo !== 'livro') { jogador(dt); docinhos(dt); } rebanho(dt); coisas(dt); tomates(dt); if (modo === 'cozinha') cozinha(dt);
+  uArco.value += ((tem('arcoiris') ? 1 : 0) - uArco.value) * min(1, dt * 3); clareia(tem('noite') ? AMB[4] : AMB[lugar], min(1, dt * 1.6)); const n = uEst.value; ambiente(dt);
+  if (tem('fogos') && (tFogo -= dt) < 0) { tFogo = .38; puf(P.x + al(-16, 16), P.y + al(9, 17), P.z + al(-16, 16), CORES[floor(random() * 5)], 34, 10, 5, 1.3, .55, 6); Som.plop(); }
+  if (modo === 'corte') corte(dt); if (modo === 'voo') voo(dt); else if (modo !== 'livro') jogador(dt); if (modo !== 'livro') { docinhos(dt); surpresas(dt); } baleiaVive(dt); rebanho(dt); coisas(dt); tomates(dt); if (modo === 'cozinha') cozinha(dt);
   povo.forEach((m, i) => { m.position.y = chao(m.position.x, m.position.z) + abs(sin(t * (ouro ? 5 : 3.4) + i)) * .35; m.rotation.z = sin(t * 3 + i) * .08; });
   if (modo !== 'corte') { const y = chao(POVO.x, POVO.z); faca.visible = luz.visible = !ouro; faca.position.set(POVO.x, y + 2.6 + sin(t * 2) * .25, POVO.z); faca.rotation.set(0, t * 1.5, .3); if (!ouro && modo === 'jogo' && hypot(P.x - POVO.x, P.z - POVO.z) < 2 && P.y < y + 1.5) comecaCorte(); } else { luz.visible = false; faca.visible = passoC < 3; }
   luz.scale.x = luz.scale.z = 1 + sin(t * 3) * .1;
@@ -506,9 +592,9 @@ function passo(dt) {
   camera(dt);
 }
 
-for (let i = 0; i < 70; i++) novaVaca(true); $('sn').textContent = sementes; retrato(); sacola(); somB();
+if (lugar) vaiPara(lugar); for (let i = 0; i < 70; i++) novaVaca(true); $('sn').textContent = sementes; retrato(); sacola(); somB();
 // acesso para testes: velocidade, qualidade e estado
-self.jogo = { ms: 0, passo, ren, P, D, V, fx, get modo() { return modo; }, get quem() { return quem; }, get qual() { return { esq, teto, ms: jogo.ms, tri: ren.info.render.triangles, des: ren.info.render.calls }; }, get sementes() { return sementes; }, REB, desenha: () => ren.render(cena, cam) };
+self.jogo = { ms: 0, passo, ren, P, D, V, fx, get modo() { return modo; }, get quem() { return quem; }, get qual() { return { esq, teto, ms: jogo.ms, tri: ren.info.render.triangles, des: ren.info.render.calls }; }, get sementes() { return sementes; }, REB, PR, PA, uni, abre, comecaVoo, vaiPara, caiPresente, get lugar() { return lugar; }, set nPr(v) { nPr = v; }, desenha: () => ren.render(cena, cam) };
 let antes = performance.now();
 ren.setAnimationLoop(agora => { const ms = agora - antes; antes = agora; passo(min(.05, max(.001, ms / 1000))); ren.render(cena, cam); if (!document.hidden) qualidade(ms); });
 }
